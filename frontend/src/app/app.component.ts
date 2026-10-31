@@ -38,8 +38,17 @@ import { RouterModule } from '@angular/router';
     }
     .main-content {
       flex: 1;
-      overflow: auto;
-      padding-bottom: 64px; /* room for fixed nav */
+      min-height: 0;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      padding-bottom: 64px;
+    }
+    .main-content > :not(router-outlet) {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
     }
     .bottom-nav {
       position: fixed;

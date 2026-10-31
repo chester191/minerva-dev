@@ -1,0 +1,8 @@
+node_modules/
+.env
+.env.local
+*.log
+dist/
+.angular/
+package-lock.json
+angular.json
