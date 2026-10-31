@@ -147,6 +147,7 @@ export class MessagingComponent implements OnInit, AfterViewChecked {
   messages: any[] = [];
   command = '';
   private socket!: Socket;
+  private clientId: string = '';
   chats: any[] = [
     { name: 'Current Course', preview: 'Type present to start', time: 'now', initial: 'C', color: '#6c5ce7' }
   ];
@@ -162,7 +163,13 @@ export class MessagingComponent implements OnInit, AfterViewChecked {
   }
 
   ngOnInit() {
+    this.clientId = localStorage.getItem('minerva-client-id') || crypto.randomUUID();
+    localStorage.setItem('minerva-client-id', this.clientId);
+
     this.socket = io(this.api.apiBase);
+    this.socket.on('connect', () => {
+      this.socket.emit('identify', this.clientId);
+    });
     this.socket.on('message', (msg: any) => {
       msg.time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       this.messages.push(msg);

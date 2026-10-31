@@ -8,33 +8,29 @@ const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage() });
 
 const DATA_DIR = path.join(__dirname, '../data');
-if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR);
 const COURSES_FILE = path.join(DATA_DIR, 'courses.json');
 
 const courses = new Map(); // id -> {sentences, chapters, title, id}
 
 function loadCourses() {
-  try {
-    if (fs.existsSync(COURSES_FILE)) {
+  if (fs.existsSync(COURSES_FILE)) {
+    try {
       const data = JSON.parse(fs.readFileSync(COURSES_FILE, 'utf8'));
       if (Array.isArray(data)) {
         data.forEach(c => courses.set(c.id, c));
       } else if (typeof data === 'object') {
         Object.values(data).forEach(c => courses.set(c.id, c));
       }
+    } catch (e) {
+      console.error('Failed to load courses:', e.message);
     }
-  } catch (e) {
-    console.error('Failed to load courses:', e.message);
   }
 }
 
 function saveCourses() {
-  try {
-    const arr = Array.from(courses.values());
-    fs.writeFileSync(COURSES_FILE, JSON.stringify(arr, null, 2));
-  } catch (e) {
-    console.error('Failed to save courses:', e.message);
-  }
+  const arr = Array.from(courses.values());
+  fs.writeFileSync(COURSES_FILE, JSON.stringify(arr, null, 2));
 }
 
 loadCourses();
