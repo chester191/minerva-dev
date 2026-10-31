@@ -1,9 +1,10 @@
 const { Pool } = require('pg');
 const fs = require('fs');
 const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '../.env') });
 
 const pool = new Pool({
-  connectionString: process.env.DATABASE_URL || 'postgresql://localhost:5432/minerva',
+  connectionString: process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/minerva',
 });
 
 pool.on('error', (err) => {
