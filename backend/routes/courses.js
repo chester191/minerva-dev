@@ -6,6 +6,11 @@ const { query } = require('../db/db');
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage() });
 
+router.use((req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  next();
+});
+
 function splitIntoSentences(text) {
   return sbd.sentences(text, { newline_boundaries: true }).filter(s => s.trim().length > 10);
 }
