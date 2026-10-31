@@ -7,6 +7,7 @@ const { query, init } = require('./db/db');
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: '*' } });
+const SHARED = 'shared';
 
 app.use(cors());
 app.use(express.json());
@@ -17,12 +18,11 @@ app.use('/api/messaging', require('./routes/messaging'));
 
 app.get('/api/settings', async (req, res) => {
   try {
-    const clientId = String(req.query.clientId || 'default');
     const { rows } = await query(
       'SELECT multi_mode FROM client_settings WHERE client_id = $1',
-      [clientId]
+      [SHARED]
     );
-    res.json({ clientId, multiMode: rows[0] ? !!rows[0].multi_mode : false });
+    res.json({ clientId: SHARED, multiMode: rows[0] ? !!rows[0].multi_mode : false });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: e.message });
@@ -31,15 +31,14 @@ app.get('/api/settings', async (req, res) => {
 
 app.put('/api/settings', async (req, res) => {
   try {
-    const clientId = String(req.body?.clientId || 'default');
     const multiMode = !!req.body?.multiMode;
     await query(
       `INSERT INTO client_settings (client_id, multi_mode, updated_at)
        VALUES ($1, $2, NOW())
        ON CONFLICT (client_id) DO UPDATE SET multi_mode = EXCLUDED.multi_mode, updated_at = NOW()`,
-      [clientId, multiMode]
+      [SHARED, multiMode]
     );
-    res.json({ clientId, multiMode });
+    res.json({ clientId: SHARED, multiMode });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: e.message });
@@ -49,17 +48,17 @@ app.put('/api/settings', async (req, res) => {
 const sessions = new Map();
 
 io.on('connection', (socket) => {
-  sessions.set(socket.id, { index: 0, paused: true, timer: null, courseId: null, clientId: null });
+  sessions.set(socket.id, { index: 0, paused: true, timer: null, courseId: null, clientId: SHARED });
 
-  socket.on('identify', async (clientId) => {
+  socket.on('identify', async () => {
     const state = sessions.get(socket.id);
     if (!state) return;
-    state.clientId = clientId || 'default';
+    state.clientId = SHARED;
     try {
-      await emitCourseList(socket, state.clientId);
+      await emitCourseList(socket);
       const { rows } = await query(
         'SELECT multi_mode FROM client_settings WHERE client_id = $1',
-        [state.clientId]
+        [SHARED]
       );
       socket.emit('settings', { multiMode: rows[0] ? !!rows[0].multi_mode : false });
     } catch (err) {
@@ -71,7 +70,7 @@ io.on('connection', (socket) => {
   const openCourse = async (courseId) => {
     const state = sessions.get(socket.id);
     if (!state || !courseId) return;
-    if (!state.clientId) state.clientId = 'default';
+    state.clientId = SHARED;
     try {
       await loadCourse(socket, state, courseId);
     } catch (err) {
@@ -85,12 +84,13 @@ io.on('connection', (socket) => {
   socket.on('command', async (cmd) => {
     const state = sessions.get(socket.id);
     if (!state) return;
+    state.clientId = SHARED;
     const lower = (cmd || '').toLowerCase().trim();
 
-    if (state.clientId && state.courseId) {
+    if (state.courseId) {
       await query(
         `INSERT INTO messages (id, client_id, course_id, type, text) VALUES ($1, $2, $3, 'user', $4)`,
-        [Date.now().toString() + Math.random().toString(36).slice(2, 6), state.clientId, state.courseId, cmd]
+        [Date.now().toString() + Math.random().toString(36).slice(2, 6), SHARED, state.courseId, cmd]
       );
     }
 
@@ -116,13 +116,14 @@ io.on('connection', (socket) => {
   });
 });
 
-async function emitCourseList(socket, clientId) {
+async function emitCourseList(socket) {
   const { rows: courseList } = await query(`
-    SELECT c.id, c.title, p.current_index, p.updated_at
+    SELECT c.id, c.title,
+      (SELECT p.current_index FROM progress p WHERE p.course_id = c.id ORDER BY p.updated_at DESC LIMIT 1) AS current_index,
+      (SELECT p.updated_at FROM progress p WHERE p.course_id = c.id ORDER BY p.updated_at DESC LIMIT 1) AS updated_at
     FROM courses c
-    LEFT JOIN progress p ON p.course_id = c.id AND p.client_id = $1
-    ORDER BY p.updated_at DESC NULLS LAST, c.created_at DESC
-  `, [clientId]);
+    ORDER BY updated_at DESC NULLS LAST, c.created_at DESC
+  `);
   socket.emit('courseList', courseList);
 }
 
@@ -130,10 +131,11 @@ async function loadCourse(socket, state, courseId) {
   if (state.timer) clearTimeout(state.timer);
   state.paused = true;
   state.courseId = courseId;
+  state.clientId = SHARED;
 
   const { rows: prog } = await query(
-    'SELECT current_index FROM progress WHERE client_id = $1 AND course_id = $2',
-    [state.clientId, courseId]
+    'SELECT current_index FROM progress WHERE course_id = $1 ORDER BY updated_at DESC LIMIT 1',
+    [courseId]
   );
   state.index = prog[0]?.current_index || 0;
   if (!prog[0]) await saveProgress(state);
@@ -142,21 +144,21 @@ async function loadCourse(socket, state, courseId) {
 
   const { rows: msgs } = await query(
     `SELECT type, text, created_at FROM messages
-     WHERE client_id = $1 AND course_id = $2
+     WHERE course_id = $1
      ORDER BY created_at ASC LIMIT 300`,
-    [state.clientId, courseId]
+    [courseId]
   );
   socket.emit('history', msgs);
   socket.emit('opened', { courseId, index: state.index, count: msgs.length });
 }
 
 async function saveProgress(state) {
-  if (!state?.clientId || !state.courseId) return;
+  if (!state?.courseId) return;
   await query(
     `INSERT INTO progress (client_id, course_id, current_index, updated_at)
      VALUES ($1, $2, $3, NOW())
      ON CONFLICT (client_id, course_id) DO UPDATE SET current_index = EXCLUDED.current_index, updated_at = NOW()`,
-    [state.clientId, state.courseId, state.index]
+    [SHARED, state.courseId, state.index]
   );
 }
 
@@ -172,25 +174,20 @@ async function startStreaming(socket, state) {
   );
   if (!rows[0]) {
     socket.emit('message', { type: 'end', text: 'End of course.' });
-    if (state.clientId) {
-      await query(
-        `INSERT INTO messages (id, client_id, course_id, type, text) VALUES ($1, $2, $3, 'end', $4)`,
-        [Date.now().toString() + Math.random().toString(36).slice(2, 6), state.clientId, state.courseId, 'End of course.']
-      );
-    }
+    await query(
+      `INSERT INTO messages (id, client_id, course_id, type, text) VALUES ($1, $2, $3, 'end', $4)`,
+      [Date.now().toString() + Math.random().toString(36).slice(2, 6), SHARED, state.courseId, 'End of course.']
+    );
     await saveProgress(state);
     return;
   }
 
   const text = rows[0].text;
   socket.emit('message', { type: 'sentence', text });
-
-  if (state.clientId) {
-    await query(
-      `INSERT INTO messages (id, client_id, course_id, type, text) VALUES ($1, $2, $3, 'sentence', $4)`,
-      [Date.now().toString() + Math.random().toString(36).slice(2, 6), state.clientId, state.courseId, text]
-    );
-  }
+  await query(
+    `INSERT INTO messages (id, client_id, course_id, type, text) VALUES ($1, $2, $3, 'sentence', $4)`,
+    [Date.now().toString() + Math.random().toString(36).slice(2, 6), SHARED, state.courseId, text]
+  );
 
   state.index++;
   await saveProgress(state);
