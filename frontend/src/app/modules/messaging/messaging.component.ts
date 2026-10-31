@@ -139,17 +139,19 @@ export class MessagingComponent implements OnInit, AfterViewChecked {
     this.socket = io(this.api.apiBase);
     this.socket.on('connect', () => {
       this.socket.emit('identify', this.clientId);
-      if (this.selectedChat) this.socket.emit('selectCourse', this.selectedChat.id);
+      if (this.selectedChat) this.socket.emit('selectCourse', String(this.selectedChat.id));
     });
     this.socket.on('settings', (s: any) => { this.multiMode = !!s?.multiMode; });
     this.socket.on('courseList', (list: any[]) => {
-      if (!Array.isArray(list) || !list.length) return;
-      const byId = new Map(list.map(c => [String(c.id), c]));
-      this.chats = this.chats.map(chat => {
-        const extra = byId.get(String(chat.id));
-        return extra ? { ...chat, ...this.toChat(extra) } : chat;
-      });
+      if (!Array.isArray(list)) return;
+      const selectedId = this.selectedChat ? String(this.selectedChat.id) : '';
+      this.chats = list.map(c => this.toChat(c));
+      if (selectedId && !this.chats.some(c => String(c.id) === selectedId)) {
+        this.selectedChat = null;
+        this.status = 'Pick a course';
+      }
     });
+    this.socket.on('missing-course', (info: any) => this.forgetCourse(info?.courseId));
     this.socket.on('history', (msgs: any[]) => this.showMessages(msgs));
     this.socket.on('message', (msg: any) => {
       msg.time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -166,7 +168,7 @@ export class MessagingComponent implements OnInit, AfterViewChecked {
   private toChat(c: any) {
     const title = c.title || c.name || 'Course';
     return {
-      id: c.id,
+      id: String(c.id),
       name: title,
       preview: c.current_index != null ? `At sentence ${Number(c.current_index) + 1}` : 'Tap to open',
       time: '',
@@ -181,6 +183,16 @@ export class MessagingComponent implements OnInit, AfterViewChecked {
       ? this.chats.find(c => String(c.id) === String(this.pendingCourseId))
       : null;
     this.selectChat(wanted || this.chats[0]);
+  }
+
+  private forgetCourse(courseId: any) {
+    const id = String(courseId || '');
+    this.chats = this.chats.filter(c => String(c.id) !== id);
+    if (String(this.selectedChat?.id) !== id) return;
+    this.selectedChat = null;
+    this.status = 'Course not in database';
+    this.messages = [{ type: 'system', text: 'That course is not in the database. Open one from the list, or upload it again.', time: '' }];
+    if (this.chats[0]) this.selectChat(this.chats[0]);
   }
 
   private showMessages(msgs: any[]) {
@@ -219,9 +231,13 @@ export class MessagingComponent implements OnInit, AfterViewChecked {
     this.selectedChat = chat;
     this.status = 'Opening…';
     this.messages = [{ type: 'system', text: 'Opening ' + chat.name + '…', time: '' }];
-    this.api.getThread(chat.id, this.clientId).subscribe({
+    this.api.getThread(String(chat.id), this.clientId).subscribe({
       next: (res: any) => this.showMessages(res?.messages || []),
       error: (err: any) => {
+        if (err?.status === 404) {
+          this.forgetCourse(chat.id);
+          return;
+        }
         this.status = 'Could not open';
         this.messages = [{
           type: 'system',
@@ -230,7 +246,7 @@ export class MessagingComponent implements OnInit, AfterViewChecked {
         }];
       }
     });
-    if (this.socket?.connected) this.socket.emit('selectCourse', chat.id);
+    if (this.socket?.connected) this.socket.emit('selectCourse', String(chat.id));
   }
 
   deselect() {
