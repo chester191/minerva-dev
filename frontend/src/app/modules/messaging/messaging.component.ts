@@ -126,7 +126,10 @@ export class MessagingComponent implements OnInit, AfterViewChecked {
     });
 
     this.socket = io(this.api.apiBase);
-    this.socket.on('connect', () => this.socket.emit('identify', this.clientId));
+    this.socket.on('connect', () => {
+      this.socket.emit('identify', this.clientId);
+      if (this.selectedChat) this.socket.emit('selectCourse', this.selectedChat.id);
+    });
     this.socket.on('courseList', (list: any[]) => {
       const byId = new Map(list.map(c => [String(c.id), c]));
       if (!this.chats.length) {
