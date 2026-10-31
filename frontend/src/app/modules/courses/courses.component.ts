@@ -32,7 +32,7 @@ import { Router } from '@angular/router';
             <div class="title">{{ c.title || c }}</div>
             <div class="meta">{{ c.chapters ? c.chapters + ' chapters' : 'Ready' }}</div>
           </div>
-          <button class="present-btn" (click)="goPresent()">Present</button>
+          <button class="present-btn" (click)="goPresent(c)">Present</button>
         </div>
       </div>
       <div class="empty" *ngIf="!courses.length && !message">
@@ -122,7 +122,9 @@ export class CoursesComponent implements OnInit {
       error: () => this.message = 'Upload failed'
     });
   }
-  goPresent() {
-    this.router.navigate(['/chat']);
+  goPresent(course?: any) {
+    this.router.navigate(['/chat'], {
+      queryParams: course?.id ? { course: course.id } : {}
+    });
   }
 }
