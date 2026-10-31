@@ -40,10 +40,7 @@ router.post('/upload', upload.single('pdf'), async (req, res) => {
 
     for (let i = 0; i < sentences.length; i++) {
       const sentenceId = `${courseId}-${i}`;
-      let chapterTitle = null;
-      for (const ch of chapters) {
-        chapterTitle = ch.title;
-      }
+      let chapterTitle = chapters[0]?.title || null;
       await query(
         'INSERT INTO sentences (id, course_id, text, chapter, position) VALUES ($1, $2, $3, $4, $5)',
         [sentenceId, courseId, sentences[i], chapterTitle, i]
@@ -63,11 +60,56 @@ router.get('/', async (req, res) => {
       SELECT c.id, c.title, COUNT(DISTINCT s.chapter)::int AS chapters
       FROM courses c
       LEFT JOIN sentences s ON s.course_id = c.id
-      GROUP BY c.id, c.title
+      GROUP BY c.id, c.title, c.created_at
       ORDER BY c.created_at DESC
     `);
     res.json(rows);
   } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.get('/:id/thread', async (req, res) => {
+  const clientId = String(req.query.clientId || 'default');
+  const courseId = req.params.id;
+  try {
+    const { rows: courseRows } = await query('SELECT id, title FROM courses WHERE id = $1', [courseId]);
+    if (!courseRows[0]) return res.status(404).json({ error: 'Not found' });
+
+    await query(
+      `INSERT INTO progress (client_id, course_id, current_index, updated_at)
+       VALUES ($1, $2, 0, NOW())
+       ON CONFLICT (client_id, course_id) DO NOTHING`,
+      [clientId, courseId]
+    );
+    const { rows: prog } = await query(
+      'SELECT current_index FROM progress WHERE client_id = $1 AND course_id = $2',
+      [clientId, courseId]
+    );
+    const { rows: msgs } = await query(
+      `SELECT type, text, created_at FROM messages
+       WHERE client_id = $1 AND course_id = $2
+       ORDER BY created_at ASC LIMIT 300`,
+      [clientId, courseId]
+    );
+    res.json({
+      course: courseRows[0],
+      index: prog[0]?.current_index || 0,
+      messages: msgs
+    });
+  } catch (e) {
+    console.error('thread failed', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.delete('/:id', async (req, res) => {
+  try {
+    const { rowCount } = await query('DELETE FROM courses WHERE id = $1', [req.params.id]);
+    if (!rowCount) return res.status(404).json({ error: 'Not found' });
+    res.json({ ok: true });
+  } catch (e) {
+    console.error(e);
     res.status(500).json({ error: e.message });
   }
 });
