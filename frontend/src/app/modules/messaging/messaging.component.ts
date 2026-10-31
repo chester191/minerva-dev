@@ -26,9 +26,7 @@ import { ApiService } from '../../services/api.service';
               <div class="name">{{ chat.name }}</div>
               <div class="preview">{{ chat.preview }}</div>
             </div>
-            <div class="meta">
-              <div class="time">{{ chat.time }}</div>
-            </div>
+            <button class="x" (click)="remove(chat, $event)">×</button>
           </div>
           <div class="empty" *ngIf="!chats.length">Upload a PDF in Courses, then it shows up here.</div>
         </div>
@@ -40,7 +38,7 @@ import { ApiService } from '../../services/api.service';
           <div class="avatar" [style.background]="selectedChat?.color || '#555'">{{ selectedChat?.initial || 'M' }}</div>
           <div class="header-info">
             <div class="name">{{ selectedChat?.name || 'Pick a course' }}</div>
-            <div class="status">{{ selectedChat ? 'Ready' : 'No chat open' }}</div>
+            <div class="status">{{ status }}</div>
           </div>
         </div>
         <div class="messages" #scrollMe>
@@ -60,8 +58,9 @@ import { ApiService } from '../../services/api.service';
     </div>
   `,
   styles: [`
-    .messaging-app { display: flex; height: 100%; background: #121212; color: #e0e0e0; }
-    .chat-list { width: 320px; border-right: 1px solid #2a2a2a; display: flex; flex-direction: column; background: #1a1a1a; flex-shrink: 0; }
+    :host { display: flex; flex: 1; min-height: 0; }
+    .messaging-app { display: flex; flex: 1; min-height: 0; width: 100%; background: #121212; color: #e0e0e0; }
+    .chat-list { width: 320px; border-right: 1px solid #2a2a2a; display: flex; flex-direction: column; background: #1a1a1a; flex-shrink: 0; min-height: 0; }
     .list-header, .conv-header { display: flex; align-items: center; padding: 12px 16px; border-bottom: 1px solid #2a2a2a; background: #1a1a1a; gap: 12px; }
     .toggle { margin-left: auto; font-size: 13px; color: #aaa; display: flex; align-items: center; gap: 6px; }
     .chats { flex: 1; overflow-y: auto; }
@@ -71,8 +70,9 @@ import { ApiService } from '../../services/api.service';
     .chat-info { flex: 1; min-width: 0; }
     .name { font-weight: 600; }
     .preview { font-size: 13px; color: #aaa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .x { background: none; border: none; color: #e07070; font-size: 22px; cursor: pointer; line-height: 1; }
     .empty { padding: 24px 16px; color: #888; font-size: 14px; }
-    .conversation { flex: 1; display: flex; flex-direction: column; background: #121212; min-width: 0; }
+    .conversation { flex: 1; display: flex; flex-direction: column; background: #121212; min-width: 0; min-height: 0; }
     .messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
     .date-sep { text-align: center; font-size: 12px; color: #666; margin: 8px 0; }
     .msg-row { display: flex; }
@@ -88,7 +88,6 @@ import { ApiService } from '../../services/api.service';
     @media (max-width: 768px) {
       .chat-list, .conversation { width: 100%; }
       .mobile-hidden { display: none !important; }
-      .messaging-app { height: 100%; }
     }
   `]
 })
@@ -96,13 +95,14 @@ export class MessagingComponent implements OnInit, AfterViewChecked {
   @ViewChild('scrollMe') private messagesContainer!: ElementRef;
   messages: any[] = [];
   command = '';
+  status = 'No chat open';
   private socket!: Socket;
   private clientId = '';
   private pendingCourseId: string | null = null;
   chats: any[] = [];
   selectedChat: any = null;
   isMobile = window.innerWidth < 768;
-  multiMode = localStorage.getItem('minerva-multi-mode') === 'true';
+  multiMode = false;
 
   constructor(private api: ApiService, private route: ActivatedRoute) {}
 
@@ -119,10 +119,21 @@ export class MessagingComponent implements OnInit, AfterViewChecked {
     localStorage.setItem('minerva-client-id', this.clientId);
     this.pendingCourseId = this.route.snapshot.queryParamMap.get('course');
 
-    this.api.getCourses().subscribe((res: any) => {
-      const list = Array.isArray(res) ? res : (res?.courses || []);
-      this.chats = list.map((c: any) => this.toChat(c));
-      this.openInitial();
+    this.api.getSettings(this.clientId).subscribe({
+      next: (s: any) => { this.multiMode = !!s?.multiMode; },
+      error: () => { this.multiMode = localStorage.getItem('minerva-multi-mode') === 'true'; }
+    });
+
+    this.api.getCourses().subscribe({
+      next: (res: any) => {
+        const list = Array.isArray(res) ? res : (res?.courses || []);
+        this.chats = list.map((c: any) => this.toChat(c));
+        this.openInitial();
+      },
+      error: (err: any) => {
+        this.status = 'Could not load courses';
+        this.messages = [{ type: 'system', text: err?.error?.error || err?.message || 'Course list failed', time: '' }];
+      }
     });
 
     this.socket = io(this.api.apiBase);
@@ -130,30 +141,25 @@ export class MessagingComponent implements OnInit, AfterViewChecked {
       this.socket.emit('identify', this.clientId);
       if (this.selectedChat) this.socket.emit('selectCourse', this.selectedChat.id);
     });
+    this.socket.on('settings', (s: any) => { this.multiMode = !!s?.multiMode; });
     this.socket.on('courseList', (list: any[]) => {
+      if (!Array.isArray(list) || !list.length) return;
       const byId = new Map(list.map(c => [String(c.id), c]));
-      if (!this.chats.length) {
-        this.chats = list.map(c => this.toChat(c));
-      } else {
-        this.chats = this.chats.map(chat => {
-          const extra = byId.get(String(chat.id));
-          return extra ? { ...chat, ...this.toChat(extra) } : chat;
-        });
-      }
-      this.openInitial();
+      this.chats = this.chats.map(chat => {
+        const extra = byId.get(String(chat.id));
+        return extra ? { ...chat, ...this.toChat(extra) } : chat;
+      });
     });
-    this.socket.on('history', (msgs: any[]) => {
-      this.messages = (msgs || []).map(m => ({
-        ...m,
-        time: m.created_at ? new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''
-      }));
-      if (!this.messages.length) {
-        this.messages = [{ type: 'system', text: 'Chat open. Type present to start.', time: '' }];
-      }
-    });
+    this.socket.on('history', (msgs: any[]) => this.showMessages(msgs));
     this.socket.on('message', (msg: any) => {
       msg.time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      this.messages.push(msg);
+      this.messages = [...this.messages, msg];
+    });
+    this.socket.on('connect_error', (err: any) => {
+      this.status = 'Live stream offline';
+      if (!this.messages.length) {
+        this.messages = [{ type: 'system', text: 'Socket failed: ' + (err?.message || 'connect_error'), time: '' }];
+      }
     });
   }
 
@@ -163,8 +169,8 @@ export class MessagingComponent implements OnInit, AfterViewChecked {
       id: c.id,
       name: title,
       preview: c.current_index != null ? `At sentence ${Number(c.current_index) + 1}` : 'Tap to open',
-      time: c.updated_at ? new Date(c.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '',
-      initial: title[0].toUpperCase(),
+      time: '',
+      initial: String(title)[0]?.toUpperCase() || 'C',
       color: '#6c5ce7'
     };
   }
@@ -177,9 +183,29 @@ export class MessagingComponent implements OnInit, AfterViewChecked {
     this.selectChat(wanted || this.chats[0]);
   }
 
+  private showMessages(msgs: any[]) {
+    const mapped = (msgs || []).map(m => ({
+      ...m,
+      time: m.created_at ? new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''
+    }));
+    this.messages = mapped.length
+      ? mapped
+      : [{ type: 'system', text: 'Chat open. Type present to start.', time: '' }];
+    this.status = 'Ready';
+  }
+
   onMode(value: boolean) {
     this.multiMode = value;
     localStorage.setItem('minerva-multi-mode', value ? 'true' : 'false');
+    this.api.saveSettings(this.clientId, value).subscribe({
+      error: (err: any) => {
+        this.messages = [...this.messages, {
+          type: 'system',
+          text: 'Could not save Multi setting: ' + (err?.error?.error || err?.message || 'failed'),
+          time: ''
+        }];
+      }
+    });
   }
 
   ngAfterViewChecked() {
@@ -189,23 +215,52 @@ export class MessagingComponent implements OnInit, AfterViewChecked {
   }
 
   selectChat(chat: any) {
-    if (!chat) return;
+    if (!chat?.id) return;
     this.selectedChat = chat;
+    this.status = 'Opening…';
     this.messages = [{ type: 'system', text: 'Opening ' + chat.name + '…', time: '' }];
+    this.api.getThread(chat.id, this.clientId).subscribe({
+      next: (res: any) => this.showMessages(res?.messages || []),
+      error: (err: any) => {
+        this.status = 'Could not open';
+        this.messages = [{
+          type: 'system',
+          text: err?.error?.error || err?.message || 'Open failed',
+          time: ''
+        }];
+      }
+    });
     if (this.socket?.connected) this.socket.emit('selectCourse', chat.id);
   }
 
-  deselect() { this.selectedChat = null; }
+  deselect() {
+    this.selectedChat = null;
+    this.status = 'No chat open';
+  }
+
+  remove(chat: any, event: Event) {
+    event.stopPropagation();
+    if (!chat?.id || !confirm('Delete this PDF and its chat?')) return;
+    this.api.deleteCourse(chat.id).subscribe({
+      next: () => {
+        this.chats = this.chats.filter(c => c.id !== chat.id);
+        if (this.selectedChat?.id === chat.id) this.deselect();
+      },
+      error: () => {
+        this.messages = [...this.messages, { type: 'system', text: 'Delete failed', time: '' }];
+      }
+    });
+  }
 
   sendCommand() {
     const cmd = this.command.trim();
     if (!cmd || !this.selectedChat) return;
     this.socket.emit('command', cmd);
-    this.messages.push({
+    this.messages = [...this.messages, {
       type: 'user',
       text: cmd,
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    });
+    }];
     this.command = '';
   }
 }
