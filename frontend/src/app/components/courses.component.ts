@@ -1,0 +1,147 @@
+import { Component, OnInit } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { HttpClient } from '@angular/common/http';
+
+@Component({
+  selector: 'app-courses',
+  standalone: true,
+  imports: [CommonModule],
+  template: `
+    <div class="courses-page">
+      <div class="header">
+        <h2>Courses</h2>
+      </div>
+
+      <div class="upload-card">
+        <div class="upload-zone">
+          <div class="upload-icon">📄</div>
+          <p>Upload a PDF textbook</p>
+          <label class="upload-btn">
+            Choose PDF
+            <input type="file" (change)="onUpload($event)" accept=".pdf" hidden />
+          </label>
+          <p class="hint">or drag & drop</p>
+        </div>
+        <p *ngIf="message" class="message" [class.error]="message.includes('failed')">{{ message }}</p>
+      </div>
+
+      <div class="course-list" *ngIf="courses.length">
+        <h3>Your Courses</h3>
+        <div class="course-item" *ngFor="let c of courses">
+          <div class="avatar">📚</div>
+          <div class="info">
+            <div class="title">{{ c.title || c }}</div>
+            <div class="meta">{{ c.chapters ? c.chapters + ' chapters' : 'Ready' }}</div>
+          </div>
+          <button class="present-btn" (click)="goPresent()">Present</button>
+        </div>
+      </div>
+      <div class="empty" *ngIf="!courses.length && !message">
+        No courses yet. Upload a PDF to get started.
+      </div>
+    </div>
+  `,
+  styles: [`
+    .courses-page {
+      padding: 16px;
+      padding-bottom: 80px;
+      background: #121212;
+      color: #e0e0e0;
+      min-height: calc(100vh - 50px);
+    }
+    .header h2 { margin: 0 0 16px; font-size: 22px; }
+    .upload-card {
+      background: #1a1a1a;
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 24px;
+      border: 1px solid #2a2a2a;
+    }
+    .upload-zone {
+      text-align: center;
+      border: 2px dashed #333;
+      border-radius: 12px;
+      padding: 32px 16px;
+    }
+    .upload-icon { font-size: 40px; margin-bottom: 8px; }
+    .upload-btn {
+      display: inline-block;
+      background: #6c5ce7;
+      color: white;
+      padding: 12px 24px;
+      border-radius: 24px;
+      cursor: pointer;
+      margin: 12px 0;
+      font-weight: 500;
+    }
+    .hint { font-size: 13px; color: #888; margin: 0; }
+    .message { margin-top: 12px; padding: 8px; border-radius: 8px; background: #1e3a2f; }
+    .message.error { background: #3a1e1e; }
+    .course-list h3 { font-size: 16px; margin: 0 0 12px; color: #aaa; }
+    .course-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px;
+      background: #1a1a1a;
+      border-radius: 12px;
+      margin-bottom: 8px;
+    }
+    .avatar {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      background: #2a2a2a;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+    }
+    .info { flex: 1; }
+    .title { font-weight: 600; }
+    .meta { font-size: 13px; color: #888; }
+    .present-btn {
+      background: #6c5ce7;
+      color: white;
+      border: none;
+      padding: 8px 16px;
+      border-radius: 20px;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    .empty { text-align: center; color: #666; padding: 40px 0; }
+  `]
+})
+export class CoursesComponent implements OnInit {
+  courses: any[] = [];
+  message = '';
+  constructor(private http: HttpClient) {}
+  ngOnInit() {
+    this.load();
+  }
+  private get apiBase() {
+    return `${window.location.protocol}//${window.location.hostname}:3000`;
+  }
+  load() {
+    this.http.get<any>(`${this.apiBase}/api/courses`).subscribe(res => {
+      this.courses = Array.isArray(res) ? res : (res.courses || []);
+    });
+  }
+  onUpload(e: any) {
+    const file = e.target.files[0];
+    if (!file) return;
+    const fd = new FormData();
+    fd.append('pdf', file);
+    this.message = 'Uploading…';
+    this.http.post(`${this.apiBase}/api/courses/upload`, fd).subscribe({
+      next: (res: any) => {
+        this.message = `Uploaded. ${res.sentences} sentences. Tap Present or switch to Messaging.`;
+        this.load();
+      },
+      error: () => this.message = 'Upload failed'
+    });
+  }
+  goPresent() {
+    window.location.href = '/chat';
+  }
+}
