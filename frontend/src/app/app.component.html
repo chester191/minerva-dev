@@ -1,0 +1,35 @@
+<div class="app">
+  <nav class="nav">
+    <a href="#" (click)="view = 'messaging'">Messaging</a>
+    <a href="#" (click)="view = 'courses'">Courses</a>
+    <a href="#" (click)="view = 'data'">Data</a>
+  </nav>
+
+  <div *ngIf="view === 'messaging'" class="view">
+    <header class="header">
+      <h1>Minerva</h1>
+      <label class="upload-btn">
+        Upload PDF
+        <input type="file" accept=".pdf" (change)="onUpload($event)" hidden>
+      </label>
+    </header>
+    <div class="messages" #messagesContainer>
+      <div *ngFor="let msg of messages" [ngClass]="'msg ' + (msg.type || 'sentence')">
+        <span class="text">{{ msg.text }}</span>
+      </div>
+    </div>
+    <div class="input-bar">
+      <input [(ngModel)]="command" (keyup.enter)="sendCommand()" placeholder="present / pause / resume">
+      <button (click)="sendCommand()">Send</button>
+    </div>
+  </div>
+
+  <div *ngIf="view === 'courses'" class="view">
+    <app-courses></app-courses>
+  </div>
+
+  <div *ngIf="view === 'data'" class="view">
+    <h2>Data Files</h2>
+    <p>PDF and JSON storage coming soon.</p>
+  </div>
+</div>
