@@ -31,6 +31,14 @@ export class ApiService {
     });
   }
 
+  getProfiles(): Observable<any> {
+    return this.http.get(`${this.apiBase}/api/profiles`);
+  }
+
+  saveProfile(name: string): Observable<any> {
+    return this.http.post(`${this.apiBase}/api/profiles`, { name });
+  }
+
   getSettings(clientId: string): Observable<any> {
     return this.http.get(`${this.apiBase}/api/settings`, { params: { clientId } });
   }
