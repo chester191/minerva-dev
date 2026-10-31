@@ -24,27 +24,24 @@ io.on('connection', (socket) => {
     const state = sessions.get(socket.id);
     if (!state) return;
     state.clientId = clientId || 'default';
-
-    // Load list of courses with progress for this client
-    const { rows: courseList } = await query(`
-      SELECT c.id, c.title, p.current_index, p.updated_at
-      FROM courses c
-      LEFT JOIN progress p ON p.course_id = c.id AND p.client_id = $1
-      ORDER BY p.updated_at DESC NULLS LAST, c.created_at DESC
-    `, [state.clientId]);
-    socket.emit('courseList', courseList);
-
-    // Auto-load most recent if any
-    const latest = courseList.find(c => c.current_index != null);
-    if (latest) {
-      await loadCourse(socket, state, latest.id);
+    try {
+      await emitCourseList(socket, state.clientId);
+    } catch (err) {
+      console.error('identify failed', err);
+      socket.emit('message', { type: 'system', text: 'Could not load chats: ' + err.message });
     }
   });
 
   socket.on('selectCourse', async (courseId) => {
     const state = sessions.get(socket.id);
-    if (!state || !state.clientId) return;
-    await loadCourse(socket, state, courseId);
+    if (!state || !courseId) return;
+    if (!state.clientId) state.clientId = 'default';
+    try {
+      await loadCourse(socket, state, courseId);
+    } catch (err) {
+      console.error('selectCourse failed', err);
+      socket.emit('message', { type: 'system', text: 'Could not open chat: ' + err.message });
+    }
   });
 
   socket.on('command', async (cmd) => {
@@ -81,13 +78,28 @@ io.on('connection', (socket) => {
   });
 });
 
+async function emitCourseList(socket, clientId) {
+  const { rows: courseList } = await query(`
+    SELECT c.id, c.title, p.current_index, p.updated_at
+    FROM courses c
+    LEFT JOIN progress p ON p.course_id = c.id AND p.client_id = $1
+    ORDER BY p.updated_at DESC NULLS LAST, c.created_at DESC
+  `, [clientId]);
+  socket.emit('courseList', courseList);
+}
+
 async function loadCourse(socket, state, courseId) {
+  if (state.timer) clearTimeout(state.timer);
+  state.paused = true;
   state.courseId = courseId;
+
   const { rows: prog } = await query(
     'SELECT current_index FROM progress WHERE client_id = $1 AND course_id = $2',
     [state.clientId, courseId]
   );
   state.index = prog[0]?.current_index || 0;
+  if (!prog[0]) await saveProgress(state);
+
   socket.emit('progress', { courseId, index: state.index });
 
   const { rows: msgs } = await query(
@@ -97,6 +109,7 @@ async function loadCourse(socket, state, courseId) {
     [state.clientId, courseId]
   );
   socket.emit('history', msgs);
+  socket.emit('opened', { courseId, index: state.index, count: msgs.length });
 }
 
 async function saveProgress(state) {
@@ -104,7 +117,7 @@ async function saveProgress(state) {
   await query(
     `INSERT INTO progress (client_id, course_id, current_index, updated_at)
      VALUES ($1, $2, $3, NOW())
-     ON CONFLICT (client_id, course_id) DO UPDATE SET current_index = $3, updated_at = NOW()`,
+     ON CONFLICT (client_id, course_id) DO UPDATE SET current_index = EXCLUDED.current_index, updated_at = NOW()`,
     [state.clientId, state.courseId, state.index]
   );
 }
@@ -124,7 +137,7 @@ async function startStreaming(socket, state) {
     if (state.clientId) {
       await query(
         `INSERT INTO messages (id, client_id, course_id, type, text) VALUES ($1, $2, $3, 'end', $4)`,
-        [Date.now().toString(), state.clientId, state.courseId, 'End of course.']
+        [Date.now().toString() + Math.random().toString(36).slice(2, 6), state.clientId, state.courseId, 'End of course.']
       );
     }
     await saveProgress(state);
