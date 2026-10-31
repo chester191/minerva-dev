@@ -33,6 +33,7 @@ import { Router } from '@angular/router';
             <div class="meta">{{ c.chapters ? c.chapters + ' chapters' : 'Ready' }}</div>
           </div>
           <button class="present-btn" (click)="goPresent(c)">Present</button>
+          <button class="delete-btn" (click)="remove(c)">Delete</button>
         </div>
       </div>
       <div class="empty" *ngIf="!courses.length && !message">
@@ -90,12 +91,16 @@ import { Router } from '@angular/router';
       width: 44px; height: 44px; border-radius: 50%;
       background: #2a2a2a; display: flex; align-items: center; justify-content: center; font-size: 20px;
     }
-    .info { flex: 1; }
-    .title { font-weight: 600; }
+    .info { flex: 1; min-width: 0; }
+    .title { font-weight: 600; word-break: break-word; }
     .meta { font-size: 13px; color: #888; }
     .present-btn {
       background: #6c5ce7; color: white; border: none;
       padding: 8px 16px; border-radius: 20px; cursor: pointer; font-size: 13px;
+    }
+    .delete-btn {
+      background: transparent; color: #e07070; border: 1px solid #5a3030;
+      padding: 8px 14px; border-radius: 20px; cursor: pointer; font-size: 13px;
     }
     .empty { text-align: center; color: #666; padding: 40px 0; }
   `]
@@ -125,6 +130,17 @@ export class CoursesComponent implements OnInit {
   goPresent(course?: any) {
     this.router.navigate(['/chat'], {
       queryParams: course?.id ? { course: course.id } : {}
+    });
+  }
+  remove(course: any) {
+    if (!course?.id) return;
+    if (!confirm('Delete this PDF and its chat?')) return;
+    this.api.deleteCourse(course.id).subscribe({
+      next: () => {
+        this.message = 'Deleted.';
+        this.load();
+      },
+      error: () => this.message = 'Delete failed'
     });
   }
 }
