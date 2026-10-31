@@ -70,27 +70,20 @@ router.get('/', async (req, res) => {
 });
 
 router.get('/:id/thread', async (req, res) => {
-  const clientId = String(req.query.clientId || 'default');
   const courseId = req.params.id;
   try {
     const { rows: courseRows } = await query('SELECT id, title FROM courses WHERE id = $1', [courseId]);
     if (!courseRows[0]) return res.status(404).json({ error: 'Not found' });
 
-    await query(
-      `INSERT INTO progress (client_id, course_id, current_index, updated_at)
-       VALUES ($1, $2, 0, NOW())
-       ON CONFLICT (client_id, course_id) DO NOTHING`,
-      [clientId, courseId]
-    );
     const { rows: prog } = await query(
-      'SELECT current_index FROM progress WHERE client_id = $1 AND course_id = $2',
-      [clientId, courseId]
+      'SELECT current_index FROM progress WHERE course_id = $1 ORDER BY updated_at DESC LIMIT 1',
+      [courseId]
     );
     const { rows: msgs } = await query(
       `SELECT type, text, created_at FROM messages
-       WHERE client_id = $1 AND course_id = $2
+       WHERE course_id = $1
        ORDER BY created_at ASC LIMIT 300`,
-      [clientId, courseId]
+      [courseId]
     );
     res.json({
       course: courseRows[0],
