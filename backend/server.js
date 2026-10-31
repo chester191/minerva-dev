@@ -87,7 +87,7 @@ io.on('connection', (socket) => {
     state.clientId = SHARED;
     const lower = (cmd || '').toLowerCase().trim();
 
-    if (state.courseId) {
+    if (state.courseId && await courseExists(state.courseId)) {
       await query(
         `INSERT INTO messages (id, client_id, course_id, type, text) VALUES ($1, $2, $3, 'user', $4)`,
         [Date.now().toString() + Math.random().toString(36).slice(2, 6), SHARED, state.courseId, cmd]
@@ -95,9 +95,13 @@ io.on('connection', (socket) => {
     }
 
     if (lower === 'present' || lower === 'resume') {
-      if (!state.courseId) {
+      if (!state.courseId || !(await courseExists(state.courseId))) {
         const { rows } = await query('SELECT id FROM courses ORDER BY created_at DESC LIMIT 1');
         if (rows[0]) state.courseId = rows[0].id;
+      }
+      if (!state.courseId) {
+        socket.emit('message', { type: 'system', text: 'No course to present.' });
+        return;
       }
       state.paused = false;
       startStreaming(socket, state);
@@ -116,6 +120,11 @@ io.on('connection', (socket) => {
   });
 });
 
+async function courseExists(courseId) {
+  const { rows } = await query('SELECT id FROM courses WHERE id = $1', [String(courseId)]);
+  return !!rows[0];
+}
+
 async function emitCourseList(socket) {
   const { rows: courseList } = await query(`
     SELECT c.id, c.title,
@@ -130,41 +139,60 @@ async function emitCourseList(socket) {
 async function loadCourse(socket, state, courseId) {
   if (state.timer) clearTimeout(state.timer);
   state.paused = true;
-  state.courseId = courseId;
+  const id = String(courseId);
+
+  if (!(await courseExists(id))) {
+    state.courseId = null;
+    console.warn('selectCourse ignored, not in courses:', id);
+    socket.emit('missing-course', { courseId: id });
+    socket.emit('message', {
+      type: 'system',
+      text: 'That course is not in the database anymore. The list will refresh.'
+    });
+    await emitCourseList(socket);
+    return;
+  }
+
+  state.courseId = id;
   state.clientId = SHARED;
 
   const { rows: prog } = await query(
     'SELECT current_index FROM progress WHERE course_id = $1 ORDER BY updated_at DESC LIMIT 1',
-    [courseId]
+    [id]
   );
   state.index = prog[0]?.current_index || 0;
   if (!prog[0]) await saveProgress(state);
 
-  socket.emit('progress', { courseId, index: state.index });
+  socket.emit('progress', { courseId: id, index: state.index });
 
   const { rows: msgs } = await query(
     `SELECT type, text, created_at FROM messages
      WHERE course_id = $1
      ORDER BY created_at ASC LIMIT 300`,
-    [courseId]
+    [id]
   );
   socket.emit('history', msgs);
-  socket.emit('opened', { courseId, index: state.index, count: msgs.length });
+  socket.emit('opened', { courseId: id, index: state.index, count: msgs.length });
 }
 
 async function saveProgress(state) {
   if (!state?.courseId) return;
+  if (!(await courseExists(state.courseId))) return;
   await query(
     `INSERT INTO progress (client_id, course_id, current_index, updated_at)
      VALUES ($1, $2, $3, NOW())
      ON CONFLICT (client_id, course_id) DO UPDATE SET current_index = EXCLUDED.current_index, updated_at = NOW()`,
-    [SHARED, state.courseId, state.index]
+    [SHARED, String(state.courseId), state.index]
   );
 }
 
 async function startStreaming(socket, state) {
   if (state.paused || !state.courseId) {
     socket.emit('message', { type: 'system', text: 'No course loaded or paused.' });
+    return;
+  }
+  if (!(await courseExists(state.courseId))) {
+    socket.emit('missing-course', { courseId: String(state.courseId) });
     return;
   }
 
