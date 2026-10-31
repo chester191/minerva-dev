@@ -2,11 +2,9 @@ const express = require('express');
 const multer = require('multer');
 const pdfParse = require('pdf-parse');
 const sbd = require('sbd');
+const { query } = require('../db/db');
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage() });
-
-const courses = new Map(); // id -> {sentences, chapters, title}
-module.exports.courses = courses;
 
 function splitIntoSentences(text) {
   return sbd.sentences(text, { newline_boundaries: true }).filter(s => s.trim().length > 10);
@@ -33,25 +31,59 @@ router.post('/upload', upload.single('pdf'), async (req, res) => {
     const data = await pdfParse(req.file.buffer);
     const sentences = splitIntoSentences(data.text);
     const chapters = detectChapters(data.text);
-    const id = Date.now().toString();
-    const course = { id, title: req.file.originalname, sentences, chapters };
-    courses.set(id, course);
-    global.currentCourse = course; // for socket sessions
-    res.json({ id, sentences: sentences.length, chapters: chapters.map(c => c.title) });
+    const courseId = Date.now().toString();
+
+    await query(
+      'INSERT INTO courses (id, title) VALUES ($1, $2)',
+      [courseId, req.file.originalname]
+    );
+
+    for (let i = 0; i < sentences.length; i++) {
+      const sentenceId = `${courseId}-${i}`;
+      let chapterTitle = null;
+      for (const ch of chapters) {
+        chapterTitle = ch.title;
+      }
+      await query(
+        'INSERT INTO sentences (id, course_id, text, chapter, position) VALUES ($1, $2, $3, $4, $5)',
+        [sentenceId, courseId, sentences[i], chapterTitle, i]
+      );
+    }
+
+    res.json({ id: courseId, sentences: sentences.length, chapters: chapters.map(c => c.title) });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.get('/', async (req, res) => {
+  try {
+    const { rows } = await query(`
+      SELECT c.id, c.title, COUNT(DISTINCT s.chapter)::int AS chapters
+      FROM courses c
+      LEFT JOIN sentences s ON s.course_id = c.id
+      GROUP BY c.id, c.title
+      ORDER BY c.created_at DESC
+    `);
+    res.json(rows);
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
 
-router.get('/', (req, res) => {
-  res.json(Array.from(courses.values()).map(c => ({ id: c.id, title: c.title, chapters: c.chapters.length })));
-});
-
-router.get('/:id', (req, res) => {
-  const course = courses.get(req.params.id);
-  if (!course) return res.status(404).json({ error: 'Not found' });
-  res.json(course);
+router.get('/:id', async (req, res) => {
+  try {
+    const { rows: courseRows } = await query('SELECT * FROM courses WHERE id = $1', [req.params.id]);
+    if (!courseRows[0]) return res.status(404).json({ error: 'Not found' });
+    const { rows: sentenceRows } = await query(
+      'SELECT text, chapter, position FROM sentences WHERE course_id = $1 ORDER BY position',
+      [req.params.id]
+    );
+    res.json({ ...courseRows[0], sentences: sentenceRows.map(s => s.text) });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
 module.exports = router;
-module.exports.courses = courses;
