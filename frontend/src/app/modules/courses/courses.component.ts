@@ -32,8 +32,10 @@ import { Router } from '@angular/router';
             <div class="title">{{ c.title || c }}</div>
             <div class="meta">{{ c.chapters ? c.chapters + ' chapters' : 'Ready' }}</div>
           </div>
-          <button class="present-btn" (click)="goPresent(c)">Present</button>
-          <button class="delete-btn" (click)="remove(c)">Delete</button>
+          <div class="actions">
+            <button class="present-btn" (click)="goPresent(c)">Present</button>
+            <button class="delete-btn" (click)="remove(c)">Delete</button>
+          </div>
         </div>
       </div>
       <div class="empty" *ngIf="!courses.length && !message">
@@ -81,6 +83,7 @@ import { Router } from '@angular/router';
     .course-item {
       display: flex;
       align-items: center;
+      flex-wrap: wrap;
       gap: 12px;
       padding: 12px;
       background: #1a1a1a;
@@ -91,17 +94,19 @@ import { Router } from '@angular/router';
       width: 44px; height: 44px; border-radius: 50%;
       background: #2a2a2a; display: flex; align-items: center; justify-content: center; font-size: 20px;
     }
-    .info { flex: 1; min-width: 0; }
+    .info { flex: 1; min-width: 140px; }
     .title { font-weight: 600; word-break: break-word; }
     .meta { font-size: 13px; color: #888; }
-    .present-btn {
-      background: #6c5ce7; color: white; border: none;
-      padding: 8px 16px; border-radius: 20px; cursor: pointer; font-size: 13px;
+    .actions { display: flex; gap: 8px; width: 100%; }
+    .present-btn, .delete-btn {
+      flex: 1;
+      padding: 10px 16px;
+      border-radius: 20px;
+      cursor: pointer;
+      font-size: 14px;
     }
-    .delete-btn {
-      background: transparent; color: #e07070; border: 1px solid #5a3030;
-      padding: 8px 14px; border-radius: 20px; cursor: pointer; font-size: 13px;
-    }
+    .present-btn { background: #6c5ce7; color: white; border: none; }
+    .delete-btn { background: transparent; color: #e07070; border: 1px solid #5a3030; }
     .empty { text-align: center; color: #666; padding: 40px 0; }
   `]
 })
