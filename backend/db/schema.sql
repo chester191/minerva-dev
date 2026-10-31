@@ -1,5 +1,5 @@
 -- Minerva persistence (Postgres)
--- Supports courses, sentences, progress, and full message history.
+-- Supports courses, sentences, progress, message history, and client settings.
 -- JSONB ready; vector column can be added later for quiz ranking.
 
 CREATE TABLE IF NOT EXISTS courses (
@@ -38,3 +38,9 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 
 CREATE INDEX IF NOT EXISTS idx_messages_client ON messages(client_id, created_at);
+
+CREATE TABLE IF NOT EXISTS client_settings (
+  client_id TEXT PRIMARY KEY,
+  multi_mode BOOLEAN NOT NULL DEFAULT false,
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
