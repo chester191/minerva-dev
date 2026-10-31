@@ -1,0 +1,24 @@
+{
+  "name": "minerva-dev",
+  "version": "1.0.0",
+  "description": "Minerva browser: PDF textbook sentence presenter",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "start:local": "node server.js local",
+    "start:pan": "node server.js pan",
+    "dev": "npx nodemon server.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.0",
+    "multer": "^1.4.5-lts.1",
+    "pdf-parse": "^1.1.1",
+    "sbd": "^1.0.19",
+    "socket.io": "^4.7.5"
+  }
+}
