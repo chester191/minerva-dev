@@ -15,6 +15,37 @@ app.use('/api/courses', require('./routes/courses'));
 app.use('/api/data', require('./routes/data'));
 app.use('/api/messaging', require('./routes/messaging'));
 
+app.get('/api/settings', async (req, res) => {
+  try {
+    const clientId = String(req.query.clientId || 'default');
+    const { rows } = await query(
+      'SELECT multi_mode FROM client_settings WHERE client_id = $1',
+      [clientId]
+    );
+    res.json({ clientId, multiMode: rows[0] ? !!rows[0].multi_mode : false });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.put('/api/settings', async (req, res) => {
+  try {
+    const clientId = String(req.body?.clientId || 'default');
+    const multiMode = !!req.body?.multiMode;
+    await query(
+      `INSERT INTO client_settings (client_id, multi_mode, updated_at)
+       VALUES ($1, $2, NOW())
+       ON CONFLICT (client_id) DO UPDATE SET multi_mode = EXCLUDED.multi_mode, updated_at = NOW()`,
+      [clientId, multiMode]
+    );
+    res.json({ clientId, multiMode });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 const sessions = new Map();
 
 io.on('connection', (socket) => {
@@ -26,13 +57,18 @@ io.on('connection', (socket) => {
     state.clientId = clientId || 'default';
     try {
       await emitCourseList(socket, state.clientId);
+      const { rows } = await query(
+        'SELECT multi_mode FROM client_settings WHERE client_id = $1',
+        [state.clientId]
+      );
+      socket.emit('settings', { multiMode: rows[0] ? !!rows[0].multi_mode : false });
     } catch (err) {
       console.error('identify failed', err);
       socket.emit('message', { type: 'system', text: 'Could not load chats: ' + err.message });
     }
   });
 
-  socket.on('selectCourse', async (courseId) => {
+  const openCourse = async (courseId) => {
     const state = sessions.get(socket.id);
     if (!state || !courseId) return;
     if (!state.clientId) state.clientId = 'default';
@@ -42,7 +78,9 @@ io.on('connection', (socket) => {
       console.error('selectCourse failed', err);
       socket.emit('message', { type: 'system', text: 'Could not open chat: ' + err.message });
     }
-  });
+  };
+  socket.on('selectCourse', openCourse);
+  socket.on('select-course', openCourse);
 
   socket.on('command', async (cmd) => {
     const state = sessions.get(socket.id);
