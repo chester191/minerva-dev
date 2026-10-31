@@ -25,36 +25,26 @@ io.on('connection', (socket) => {
     if (!state) return;
     state.clientId = clientId || 'default';
 
-    // List courses that have progress for this client (for multi-chat list)
+    // Load list of courses with progress for this client
     const { rows: courseList } = await query(`
       SELECT c.id, c.title, p.current_index, p.updated_at
-      FROM progress p
-      JOIN courses c ON c.id = p.course_id
-      WHERE p.client_id = $1
-      ORDER BY p.updated_at DESC
+      FROM courses c
+      LEFT JOIN progress p ON p.course_id = c.id AND p.client_id = $1
+      ORDER BY p.updated_at DESC NULLS LAST, c.created_at DESC
     `, [state.clientId]);
-    socket.emit('course-list', courseList);
+    socket.emit('courseList', courseList);
 
-    // Restore most recent if any
-    if (courseList[0]) {
-      state.courseId = courseList[0].id;
-      state.index = courseList[0].current_index;
-      await emitHistory(socket, state);
+    // Auto-load most recent if any
+    const latest = courseList.find(c => c.current_index != null);
+    if (latest) {
+      await loadCourse(socket, state, latest.id);
     }
   });
 
-  socket.on('select-course', async (courseId) => {
+  socket.on('selectCourse', async (courseId) => {
     const state = sessions.get(socket.id);
     if (!state || !state.clientId) return;
-    state.courseId = courseId;
-    const { rows } = await query(
-      'SELECT current_index FROM progress WHERE client_id = $1 AND course_id = $2',
-      [state.clientId, courseId]
-    );
-    state.index = rows[0]?.current_index || 0;
-    state.paused = true;
-    if (state.timer) clearTimeout(state.timer);
-    await emitHistory(socket, state);
+    await loadCourse(socket, state, courseId);
   });
 
   socket.on('command', async (cmd) => {
@@ -65,7 +55,7 @@ io.on('connection', (socket) => {
     if (state.clientId && state.courseId) {
       await query(
         `INSERT INTO messages (id, client_id, course_id, type, text) VALUES ($1, $2, $3, 'user', $4)`,
-        [Date.now().toString(), state.clientId, state.courseId, cmd]
+        [Date.now().toString() + Math.random().toString(36).slice(2, 6), state.clientId, state.courseId, cmd]
       );
     }
 
@@ -91,13 +81,20 @@ io.on('connection', (socket) => {
   });
 });
 
-async function emitHistory(socket, state) {
-  if (!state.clientId || !state.courseId) return;
+async function loadCourse(socket, state, courseId) {
+  state.courseId = courseId;
+  const { rows: prog } = await query(
+    'SELECT current_index FROM progress WHERE client_id = $1 AND course_id = $2',
+    [state.clientId, courseId]
+  );
+  state.index = prog[0]?.current_index || 0;
+  socket.emit('progress', { courseId, index: state.index });
+
   const { rows: msgs } = await query(
     `SELECT type, text, created_at FROM messages
      WHERE client_id = $1 AND course_id = $2
      ORDER BY created_at ASC LIMIT 300`,
-    [state.clientId, state.courseId]
+    [state.clientId, courseId]
   );
   socket.emit('history', msgs);
 }
@@ -113,7 +110,10 @@ async function saveProgress(state) {
 }
 
 async function startStreaming(socket, state) {
-  if (state.paused || !state.courseId) return;
+  if (state.paused || !state.courseId) {
+    socket.emit('message', { type: 'system', text: 'No course loaded or paused.' });
+    return;
+  }
 
   const { rows } = await query(
     'SELECT text FROM sentences WHERE course_id = $1 AND position = $2',
@@ -121,6 +121,12 @@ async function startStreaming(socket, state) {
   );
   if (!rows[0]) {
     socket.emit('message', { type: 'end', text: 'End of course.' });
+    if (state.clientId) {
+      await query(
+        `INSERT INTO messages (id, client_id, course_id, type, text) VALUES ($1, $2, $3, 'end', $4)`,
+        [Date.now().toString(), state.clientId, state.courseId, 'End of course.']
+      );
+    }
     await saveProgress(state);
     return;
   }
@@ -131,20 +137,23 @@ async function startStreaming(socket, state) {
   if (state.clientId) {
     await query(
       `INSERT INTO messages (id, client_id, course_id, type, text) VALUES ($1, $2, $3, 'sentence', $4)`,
-      [Date.now().toString(), state.clientId, state.courseId, text]
+      [Date.now().toString() + Math.random().toString(36).slice(2, 6), state.clientId, state.courseId, text]
     );
   }
 
   state.index++;
   await saveProgress(state);
-  state.timer = setTimeout(() => startStreaming(socket, state), 2000);
+  state.timer = setTimeout(() => startStreaming(socket, state), 2500);
 }
 
-const args = process.argv.slice(2);
-const host = args.includes('pan') ? '0.0.0.0' : 'localhost';
-const PORT = process.env.PORT || 3000;
+const PORT = 3000;
 
 (async () => {
   await init();
-  server.listen(PORT, host, () => console.log(`Server on http://${host}:${PORT}`));
-})();
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`Minerva server on http://0.0.0.0:${PORT}`);
+  });
+})().catch(err => {
+  console.error('Startup failed', err);
+  process.exit(1);
+});

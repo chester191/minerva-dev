@@ -14,13 +14,17 @@ import { ApiService } from '../../services/api.service';
       <div class="chat-list" [class.mobile-hidden]="isMobile && selectedChat">
         <div class="list-header">
           <h2>Chats</h2>
+          <label class="toggle">
+            <input type="checkbox" [(ngModel)]="multiMode" (change)="saveMode()" />
+            Multi
+          </label>
         </div>
         <div class="stories">
           <div class="story add">+</div>
           <div class="story" *ngFor="let s of stories">{{ s }}</div>
         </div>
         <div class="chats">
-          <div class="chat-item" *ngFor="let chat of chats" (click)="selectChat(chat)">
+          <div class="chat-item" *ngFor="let chat of visibleChats" (click)="selectChat(chat)" [class.active]="selectedChat?.id === chat.id">
             <div class="avatar" [style.background]="chat.color">{{ chat.initial }}</div>
             <div class="chat-info">
               <div class="name">{{ chat.name }}</div>
@@ -82,6 +86,7 @@ import { ApiService } from '../../services/api.service';
       background: #1a1a1a;
       gap: 12px;
     }
+    .toggle { margin-left: auto; font-size: 13px; color: #aaa; }
     .stories {
       display: flex;
       gap: 12px;
@@ -99,7 +104,7 @@ import { ApiService } from '../../services/api.service';
       display: flex; align-items: center; padding: 12px 16px; gap: 12px; cursor: pointer;
       border-bottom: 1px solid #222;
     }
-    .chat-item:hover { background: #252525; }
+    .chat-item:hover, .chat-item.active { background: #252525; }
     .avatar {
       width: 40px; height: 40px; border-radius: 50%;
       display: flex; align-items: center; justify-content: center;
@@ -147,14 +152,19 @@ export class MessagingComponent implements OnInit, AfterViewChecked {
   messages: any[] = [];
   command = '';
   private socket!: Socket;
-  chats: any[] = [
-    { name: 'Current Course', preview: 'Type present to start', time: 'now', initial: 'C', color: '#6c5ce7' }
-  ];
+  private clientId: string = '';
+  chats: any[] = [];
   stories = ['H', 'L', 'A', 'Z'];
   selectedChat: any = null;
   isMobile = window.innerWidth < 768;
+  multiMode = localStorage.getItem('minerva-multi-mode') !== 'false';
 
   constructor(private api: ApiService) {}
+
+  get visibleChats() {
+    if (this.multiMode) return this.chats;
+    return this.selectedChat ? [this.selectedChat] : this.chats.slice(0, 1);
+  }
 
   @HostListener('window:resize')
   onResize() {
@@ -162,12 +172,40 @@ export class MessagingComponent implements OnInit, AfterViewChecked {
   }
 
   ngOnInit() {
+    this.clientId = localStorage.getItem('minerva-client-id') || crypto.randomUUID();
+    localStorage.setItem('minerva-client-id', this.clientId);
+
     this.socket = io(this.api.apiBase);
+    this.socket.on('connect', () => {
+      this.socket.emit('identify', this.clientId);
+    });
+    this.socket.on('courseList', (list: any[]) => {
+      this.chats = list.map(c => ({
+        id: c.id,
+        name: c.title || 'Course',
+        preview: c.current_index != null ? `At sentence ${c.current_index + 1}` : 'Not started',
+        time: c.updated_at ? new Date(c.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '',
+        initial: (c.title || 'C')[0].toUpperCase(),
+        color: '#6c5ce7'
+      }));
+      if (!this.selectedChat && this.chats.length) {
+        this.selectChat(this.chats[0]);
+      }
+    });
+    this.socket.on('history', (msgs: any[]) => {
+      this.messages = msgs.map(m => ({
+        ...m,
+        time: new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      }));
+    });
     this.socket.on('message', (msg: any) => {
       msg.time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       this.messages.push(msg);
     });
-    if (!this.isMobile) this.selectedChat = this.chats[0];
+  }
+
+  saveMode() {
+    localStorage.setItem('minerva-multi-mode', String(this.multiMode));
   }
 
   ngAfterViewChecked() {
@@ -178,6 +216,8 @@ export class MessagingComponent implements OnInit, AfterViewChecked {
 
   selectChat(chat: any) {
     this.selectedChat = chat;
+    this.messages = [];
+    this.socket.emit('selectCourse', chat.id);
   }
 
   deselect() {
