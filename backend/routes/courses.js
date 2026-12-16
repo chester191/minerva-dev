@@ -11,8 +11,20 @@ router.use((req, res, next) => {
   next();
 });
 
+function cleanPdfText(raw) {
+  if (!raw) return '';
+  let text = raw.replace(/^\s*\d+\s*$/gm, '');
+  text = text.replace(/([^.!?\n])\n(?=\S)/g, '$1 ');
+  text = text.replace(/\s+/g, ' ').trim();
+  return text;
+}
+
 function splitIntoSentences(text) {
-  return sbd.sentences(text, { newline_boundaries: true }).filter(s => s.trim().length > 10);
+  const cleaned = cleanPdfText(text);
+  if (!cleaned) return [];
+  return sbd.sentences(cleaned, { newline_boundaries: false })
+    .map(s => s.trim())
+    .filter(s => s.length > 10 && !/^\d+$/.test(s));
 }
 
 function detectChapters(text) {
@@ -33,9 +45,26 @@ function detectChapters(text) {
 router.post('/upload', upload.single('pdf'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No PDF' });
   try {
-    const data = await pdfParse(req.file.buffer);
-    const sentences = splitIntoSentences(data.text);
-    const chapters = detectChapters(data.text);
+    const pages = [];
+    const options = {
+      pagerender: async (pageData) => {
+        const textContent = await pageData.getTextContent();
+        let text = '';
+        let lastY;
+        for (const item of textContent.items) {
+          if (lastY !== undefined && Math.abs(lastY - item.transform[5]) > 2) {
+            text += '\n';
+          }
+          text += item.str;
+          lastY = item.transform[5];
+        }
+        pages.push({ page: pageData.pageIndex + 1, text });
+        return text;
+      }
+    };
+
+    const data = await pdfParse(req.file.buffer, options);
+    const chapters = detectChapters(data.text || '');
     const courseId = Date.now().toString();
 
     await query(
@@ -43,16 +72,21 @@ router.post('/upload', upload.single('pdf'), async (req, res) => {
       [courseId, req.file.originalname]
     );
 
-    for (let i = 0; i < sentences.length; i++) {
-      const sentenceId = `${courseId}-${i}`;
-      let chapterTitle = chapters[0]?.title || null;
-      await query(
-        'INSERT INTO sentences (id, course_id, text, chapter, position) VALUES ($1, $2, $3, $4, $5)',
-        [sentenceId, courseId, sentences[i], chapterTitle, i]
-      );
+    let globalIndex = 0;
+    for (const page of pages) {
+      const pageSentences = splitIntoSentences(page.text);
+      for (const sentence of pageSentences) {
+        const sentenceId = `${courseId}-${globalIndex}`;
+        const chapterTitle = chapters[0]?.title || null;
+        await query(
+          'INSERT INTO sentences (id, course_id, text, chapter, position, page) VALUES ($1, $2, $3, $4, $5, $6)',
+          [sentenceId, courseId, sentence, chapterTitle, globalIndex, page.page]
+        );
+        globalIndex++;
+      }
     }
 
-    res.json({ id: courseId, sentences: sentences.length, chapters: chapters.map(c => c.title) });
+    res.json({ id: courseId, sentences: globalIndex, chapters: chapters.map(c => c.title), pages: pages.length });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: e.message });
@@ -117,7 +151,7 @@ router.get('/:id', async (req, res) => {
     const { rows: courseRows } = await query('SELECT * FROM courses WHERE id = $1', [req.params.id]);
     if (!courseRows[0]) return res.status(404).json({ error: 'Not found' });
     const { rows: sentenceRows } = await query(
-      'SELECT text, chapter, position FROM sentences WHERE course_id = $1 ORDER BY position',
+      'SELECT text, chapter, position, page FROM sentences WHERE course_id = $1 ORDER BY position',
       [req.params.id]
     );
     res.json({ ...courseRows[0], sentences: sentenceRows.map(s => s.text) });
