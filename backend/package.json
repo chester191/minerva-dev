@@ -1,7 +1,7 @@
 {
-  "name": "minerva-dev",
+  "name": "minerva-dev-backend",
   "version": "1.0.0",
-  "description": "Minerva browser: PDF textbook sentence presenter",
+  "description": "Minerva backend: PDF textbook presenter + Postgres persistence",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
@@ -9,15 +9,14 @@
     "start:pan": "node server.js pan",
     "dev": "npx nodemon server.js"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
   "type": "commonjs",
   "dependencies": {
     "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
     "express": "^4.21.0",
     "multer": "^1.4.5-lts.1",
     "pdf-parse": "^1.1.1",
+    "pg": "^8.13.0",
     "sbd": "^1.0.19",
     "socket.io": "^4.7.5"
   }

@@ -1,6 +1,8 @@
-/* Global styles */
-body {
+html, body, app-root {
+  height: 100%;
   margin: 0;
+}
+body {
   font-family: system-ui, -apple-system, sans-serif;
   background: #111;
   color: #eee;
