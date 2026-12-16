@@ -15,10 +15,12 @@ CREATE TABLE IF NOT EXISTS sentences (
   text TEXT NOT NULL,
   chapter TEXT,
   position INTEGER,
+  page INTEGER,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_sentences_course ON sentences(course_id, position);
+CREATE INDEX IF NOT EXISTS idx_sentences_page ON sentences(course_id, page);
 
 CREATE TABLE IF NOT EXISTS profiles (
   id TEXT PRIMARY KEY,
