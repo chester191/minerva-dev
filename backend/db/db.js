@@ -32,6 +32,10 @@ async function migrate() {
   await query(`ALTER TABLE progress ADD COLUMN IF NOT EXISTS client_id TEXT`);
   await query(`UPDATE progress SET client_id = 'local' WHERE client_id IS NULL`);
 
+  // Safely add page column for existing databases
+  await query(`ALTER TABLE sentences ADD COLUMN IF NOT EXISTS page INTEGER`);
+  await query(`CREATE INDEX IF NOT EXISTS idx_sentences_page ON sentences(course_id, page)`);
+
   const { rows } = await query(`
     SELECT a.attname
     FROM pg_index i
