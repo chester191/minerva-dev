@@ -101,6 +101,31 @@ io.on('connection', (socket) => {
       );
     }
 
+    // Page jump: page 15 / p 15 / skip 15
+    const pageMatch = lower.match(/^(?:page|p|skip)\s+(\d+)$/i);
+    if (pageMatch && state.courseId) {
+      const page = parseInt(pageMatch[1], 10);
+      try {
+        const { rows } = await query(
+          'SELECT position FROM sentences WHERE course_id = $1 AND page >= $2 ORDER BY position ASC LIMIT 1',
+          [state.courseId, page]
+        );
+        if (rows[0]) {
+          if (state.timer) clearTimeout(state.timer);
+          state.paused = true;
+          state.index = rows[0].position;
+          await saveProgress(state);
+          socket.emit('message', { type: 'system', text: `Jumped to page ${page} (sentence ${state.index + 1})` });
+          socket.emit('progress', { courseId: state.courseId, index: state.index });
+        } else {
+          socket.emit('message', { type: 'system', text: `Page ${page} not found in this course` });
+        }
+      } catch (err) {
+        socket.emit('message', { type: 'system', text: 'Page jump failed: ' + err.message });
+      }
+      return;
+    }
+
     if (lower === 'present' || lower === 'resume') {
       if (!state.courseId || !(await courseExists(state.courseId))) {
         const { rows } = await query('SELECT id FROM courses ORDER BY created_at DESC LIMIT 1');
