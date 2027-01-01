@@ -254,7 +254,7 @@ async function startStreaming(socket, state) {
 
   state.index++;
   await saveProgress(state);
-  state.timer = setTimeout(() => startStreaming(socket, state), 2500);
+  state.timer = setTimeout(() => startStreaming(socket, state), 3500);
 }
 
 const PORT = 3000;
